@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+import pingouin
 import pytest
 from PySide6.QtCore import QCoreApplication, QSettings, Qt
 from PySide6.QtSql import QSqlDatabase
@@ -46,6 +47,18 @@ DISJOINT_FRAME = pd.DataFrame(
         "B": [np.nan, 2.0, np.nan, 4.0],
     },
     index=pd.Index(range(4), dtype=int),
+)
+
+# Noisy, not rank-1 collinear: pairwise partial correlations differ from
+# the Spearman/Pearson matrices, so a partial-correlation expectation
+# cannot pass by matrix coincidence.
+PARTIAL_FRAME = pd.DataFrame(
+    {
+        "A": [1.0, 2.0, 3.0, 4.0, 5.0],
+        "B": [2.1, 3.8, 6.3, 7.7, 10.2],
+        "C": [-0.9, -2.3, -2.7, -4.4, -4.8],
+    },
+    index=pd.Index(range(5), dtype=int),
 )
 
 PLACEHOLDER_TEXT = "Select features to see the correlation heatmap."
@@ -97,6 +110,11 @@ def disjoint_db(settings, tmp_path):
     yield from _make_project_db(settings, tmp_path, DISJOINT_FRAME)
 
 
+@pytest.fixture
+def partial_db(settings, tmp_path):
+    yield from _make_project_db(settings, tmp_path, PARTIAL_FRAME)
+
+
 def _build_correlation_chain(db):
     """Full model chain replicating BayesianNetworkPageWidget.setModels.
 
@@ -138,6 +156,11 @@ def disjoint_chain(disjoint_db):
     return _build_correlation_chain(disjoint_db)
 
 
+@pytest.fixture
+def partial_chain(partial_db):
+    return _build_correlation_chain(partial_db)
+
+
 def _set_feature_checked(checkable_model, row, checked):
     assert checkable_model.setData(
         checkable_model.index(row, 0), checked, Qt.ItemDataRole.CheckStateRole
@@ -162,6 +185,27 @@ def _expected_matrix(correlation_model, role):
     return np.ma.masked_invalid(
         tablemodel_to_dataframe(correlation_model, role).to_numpy(dtype=float)
     )
+
+
+def _expected_partial_matrix(frame, names):
+    """Independent pairwise pingouin partial correlations on the samples.
+
+    Computed straight from the raw data instead of through the model, so
+    it can validate the Partial role value and not just its mapping.
+    """
+    df = frame.loc[:, list(names)].reset_index(drop=True)
+    df.columns = range(df.shape[1])
+    count = df.shape[1]
+    matrix = np.eye(count, dtype=float)
+    for i in range(count):
+        for j in range(i + 1, count):
+            covar = [c for c in range(count) if c not in (i, j)]
+            try:
+                result = pingouin.partial_corr(df, x=i, y=j, covar=covar)
+                matrix[i, j] = matrix[j, i] = float(result["r"].iloc[0])
+            except AssertionError:
+                matrix[i, j] = matrix[j, i] = np.nan
+    return matrix
 
 
 def _assert_matrix_equal(actual, expected):
@@ -222,6 +266,13 @@ def test_matrix_selector_switches_role(qtbot, correlation_chain):
         _assert_matrix_equal(
             view.mplCanvas.last_matrix, _expected_matrix(correlation_model, role)
         )
+        if role == CorrelationSQLProxyModel.PartialCorrRole:
+            # The production-path comparison above only proves the role
+            # mapping; also compare against an independent computation.
+            _assert_matrix_equal(
+                view.mplCanvas.last_matrix,
+                _expected_partial_matrix(BASELINE_FRAME, ["A", "B", "C"]),
+            )
         assert view.mplCanvas.last_labels == ["A", "B", "C"]
         assert view.mplCanvas.last_title == (
             CorrelationHeatmapView.matrixSelectorPlotTitles[index]
@@ -231,6 +282,31 @@ def test_matrix_selector_switches_role(qtbot, correlation_chain):
     assert len(view.mplCanvas.fig.axes) == 2
     view.matrixComboBox.setCurrentIndex(0)
     assert len(view.mplCanvas.fig.axes) == 2
+
+
+def test_partial_selector_matches_independent_pingouin(qtbot, partial_chain):
+    """The Partial plot equals pingouin on the raw samples, not the model.
+
+    PARTIAL_FRAME is not rank-1 collinear, so the partial matrix differs
+    from the Spearman/Pearson matrices and cannot pass by coincidence.
+    """
+    _, _, _, _, correlation_model = partial_chain
+
+    view = _make_visible_view(qtbot, correlation_model)
+    view.matrixComboBox.setCurrentIndex(1)
+
+    names = list(PARTIAL_FRAME.columns)
+    expected = _expected_partial_matrix(PARTIAL_FRAME, names)
+    _assert_matrix_equal(view.mplCanvas.last_matrix, expected)
+
+    spearmanMatrix = np.eye(len(names), dtype=float)
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            statistic = stats.spearmanr(
+                PARTIAL_FRAME.iloc[:, i], PARTIAL_FRAME.iloc[:, j]
+            ).statistic
+            spearmanMatrix[i, j] = spearmanMatrix[j, i] = statistic
+    assert not np.allclose(expected, spearmanMatrix)
 
 
 def test_tick_labels_rotated_45(qtbot, correlation_chain):
