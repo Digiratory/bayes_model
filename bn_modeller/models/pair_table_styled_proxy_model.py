@@ -8,7 +8,6 @@ Keeping this layer separate lets the data model stay reusable without
 matplotlib or the settings service.
 """
 
-import matplotlib as mpl
 import pandas as pd
 from PySide6.QtCore import (
     QByteArray,
@@ -20,12 +19,15 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QBrush, QColor
 
 from bn_modeller.models.dependency_sqltable_model import PairTableSQLProxyModel
+from bn_modeller.utils.correlation_colormap import (
+    CORRELATION_COLORMAP_KEY,
+    resolve_colormap,
+)
 from bn_modeller.utils.settings_service import SettingsService
 
 
 class PairTableStyledProxyModel(QIdentityProxyModel):
-    colormapSettingKey = "depTable/colormap"
-    defaultColormapName = "coolwarm"
+    colormapSettingKey = CORRELATION_COLORMAP_KEY
 
     def __init__(self, sourceModel: PairTableSQLProxyModel, parent: QObject = None):
         super().__init__(parent)
@@ -45,10 +47,7 @@ class PairTableStyledProxyModel(QIdentityProxyModel):
         Returns:
             matplotlib.colors.Colormap: Resolved colormap object.
         """
-        try:
-            return mpl.colormaps[name]
-        except (KeyError, TypeError, ValueError):
-            return mpl.colormaps[self.defaultColormapName]
+        return resolve_colormap(name)
 
     @Slot(str, object)
     def _onSettingChanged(self, key: str, value):
