@@ -84,6 +84,14 @@ bn_modeller
 
 If you have downloaded BN Modeller using the Windows executable, simply double-click the `bn_modeller.exe` file located in the directory.
 
+## Example Works
+
+The following publications used BN Modeller for feature dependency modeling:
+
+- Khismatulina, I. M., Lisovskaya, S. A., German, Ya. E., Kravtsova, O. A., Sinitsa, A. M., Khalilullina, A. R., Illarionova, A. F., Bogachev, M. I., & Kayumov, A. R. (2026). Rosacea: identification of key disease factors and topical therapy with metronidazole. *Russian Journal of Clinical Dermatology and Venereology, 25*(1), 63. https://doi.org/10.17116/klinderma20262501163
+- Khismatulina, I. M., Lisovskaya, S. A., German, Ya. E., Gusarova, E. S., Kravtsova, O. A., Bogachev, M. I., Sinitca, A. M., & Kayumov, A. R. (2026). Seborrheic dermatitis: Identification of key disease factors and treatment with a topical solution of betamethasone 0.05% + salicylic acid 2%. *Meditsinskiy Sovet = Medical Council*, (14), 174–182. https://doi.org/10.21518/ms2026-372
+- Khismatulina, I. M., Lisovskaya, S. A., German, Ya. E., Kravtsova, O. A., Sinitca, A. M., Bogachev, M. I., & Kayumov, A. R. (2025). Revealing the key factors associated with acne development and treatment with a fixed combination adapalene + metronidazole. *Meditsinskiy Sovet = Medical Council*, (14), 125–135. https://doi.org/10.21518/ms2025-340
+
 ## Build
 
 ### Build Executable file for Windows
