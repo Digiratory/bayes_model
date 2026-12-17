@@ -34,6 +34,13 @@ The selection process involves checking the boxes next to the variable names in 
 
 Dependencies are defined by the expert using checkboxes in the right-hand side table (**Area #4**). These dependencies are then used to construct the Bayesian Network structure. The selected checkboxes represent the conditional probabilities that the variable in the column is dependent on the variable in the row.
 
+The right-hand side contains two sub-tabs:
+
+- **Dependency table** — the grid described above.
+- **Heatmap** — a color-coded correlation matrix of the currently selected variables. Rows and columns follow the same order as the dependency table, undefined correlations (for example for constant features or features without jointly observed samples) are shown in grey, and an empty selection shows a placeholder instead of a plot.
+
+Above the heatmap, the **Matrix** selector chooses which correlation matrix is displayed: **Spearman**, **Partial** or **Pearson**. The heatmap uses the same colormap as the dependency table, configured by the `depTable/colormap` setting (default `coolwarm`; invalid names fall back to the default). The toolbar below the plot allows zooming and saving the figure in various formats.
+
 ## Step 3: Constructing the Bayesian Network Structure
 
 After selecting the relevant variables and their relationships, you can proceed to construct the Bayesian Network structure. This step involves creating a graphical representation of the dependencies between the selected variables. The graphical representation helps in understanding the conditional probabilities and how they affect each other.

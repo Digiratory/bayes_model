@@ -1,1 +1,2 @@
+from bn_modeller.widgets.plots.correlation_heatmap_view import CorrelationHeatmapView
 from bn_modeller.widgets.plots.pairplot_view import PairplotView

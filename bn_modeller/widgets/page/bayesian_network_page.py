@@ -28,6 +28,7 @@ from bn_modeller.models.feature_sqltable_model import (
 from bn_modeller.widgets import DependencySetupTableView, SelectableListView
 from bn_modeller.widgets.bn_visualization_view import BayesianNetView
 from bn_modeller.widgets.page.bayesian_inference_page import BayesianInferencePageWidget
+from bn_modeller.widgets.plots import CorrelationHeatmapView
 from bn_modeller.widgets.prediction_results_dialog import PredictionResultsDialog
 from bn_modeller.widgets.vertical_label import QVertivalLabel
 
@@ -169,7 +170,13 @@ class BayesianNetworkPageWidget(QWidget):
         )
 
         depTableWidget.setLayout(depTableLayout)
-        self.dependencyTabWidget.addWidget(depTableWidget)
+
+        self.dependencyRightTabs = QTabWidget()
+        self.dependencyRightTabs.addTab(depTableWidget, self.tr("Dependency table"))
+        self.correlationHeatmapView = CorrelationHeatmapView()
+        self.dependencyRightTabs.addTab(self.correlationHeatmapView, self.tr("Heatmap"))
+
+        self.dependencyTabWidget.addWidget(self.dependencyRightTabs)
         self.dependencyTabWidget.setStretchFactor(1, 2)
 
         self.tabWidget.addTab(self.dependencyTabWidget, self.tr("Dependency"))
@@ -224,6 +231,7 @@ class BayesianNetworkPageWidget(QWidget):
         )
 
         self._depTable.setModel(self._correlationModel)
+        self.correlationHeatmapView.setModel(self._correlationModel)
 
         self.visualizationTabWidget.setModels(self._correlationModel)
 
