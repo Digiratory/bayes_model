@@ -545,3 +545,42 @@ def test_warm_computes_each_coefficient_once_per_pair(project_db, monkeypatch):
     unorderedPairs = featureCount * (featureCount + 1) // 2
     assert counts["spearman"] == unorderedPairs
     assert counts["pearson"] == unorderedPairs
+
+
+def test_warm_selected_role_only(project_db, monkeypatch):
+    """Warming one role computes only that role's coefficient."""
+    _, _, _, _, correlation_model = _build_correlation_chain(project_db)
+
+    counts = {"spearman": 0, "pearson": 0}
+    realSpearman = stats.spearmanr
+    realPearson = stats.pearsonr
+
+    def countingSpearman(*args, **kwargs):
+        counts["spearman"] += 1
+        return realSpearman(*args, **kwargs)
+
+    def countingPearson(*args, **kwargs):
+        counts["pearson"] += 1
+        return realPearson(*args, **kwargs)
+
+    monkeypatch.setattr(stats, "spearmanr", countingSpearman)
+    monkeypatch.setattr(stats, "pearsonr", countingPearson)
+    correlation_model.warmPairCorrelationCaches(PairTableSQLProxyModel.SpearmanCorrRole)
+
+    featureCount = correlation_model.rowCount()
+    unorderedPairs = featureCount * (featureCount + 1) // 2
+    assert counts["spearman"] == unorderedPairs
+    assert counts["pearson"] == 0
+
+
+def test_warm_partial_role_skips_pair_query(project_db, monkeypatch):
+    """The Partial role needs no per-pair caches: skip the samples query."""
+    _, pair_model, _, _, correlation_model = _build_correlation_chain(project_db)
+
+    def fail(*args, **kwargs):
+        raise AssertionError("samples query for the Partial role")
+
+    monkeypatch.setattr(pair_model, "_getAllFeatureSamples", fail)
+    correlation_model.warmPairCorrelationCaches(
+        CorrelationSQLProxyModel.PartialCorrRole
+    )

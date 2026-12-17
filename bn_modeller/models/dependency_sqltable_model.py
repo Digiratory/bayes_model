@@ -120,17 +120,19 @@ class PairTableSQLProxyModel(QAbstractTableModel):
         samples.columns = names
         return samples
 
-    def warmCorrelationCaches(self, featureIds: list[int]) -> None:
-        """Precompute Spearman/Pearson caches for the given feature ids.
+    def warmCorrelationCaches(self, featureIds: list[int], roles: set[int]) -> None:
+        """Precompute the requested correlation caches for the feature ids.
 
         Reads all samples with a single query instead of one query per
         pair; the cached values are identical to the per-pair data() path
         (pairwise-complete observations, ValueError degrades to NaN).
-        Correlation matrices are symmetric: each coefficient is computed
-        once per pair and stored under both cache key orders.
+        Correlation matrices are symmetric: each coefficient in *roles*
+        is computed once per pair and stored under both cache key orders.
         """
         if not featureIds:
             return
+        warmSpearman = PairTableSQLProxyModel.SpearmanCorrRole in roles
+        warmPearson = PairTableSQLProxyModel.PearsonCorrRole in roles
         pairKeys = []
         for i, firstFeatureId in enumerate(featureIds):
             for secondFeatureId in featureIds[i:]:
@@ -140,10 +142,13 @@ class PairTableSQLProxyModel(QAbstractTableModel):
                         (secondFeatureId, firstFeatureId),
                     )
                 )
-        if all(
-            key in self._cacheSpearmanCorrRole and key in self._cachePearsonCorrRole
-            for key in pairKeys
-        ):
+        needsSpearman = warmSpearman and any(
+            key not in self._cacheSpearmanCorrRole for key in pairKeys
+        )
+        needsPearson = warmPearson and any(
+            key not in self._cachePearsonCorrRole for key in pairKeys
+        )
+        if not needsSpearman and not needsPearson:
             return
         pivoted = self._getAllFeatureSamples()
         columns = {}
@@ -162,28 +167,32 @@ class PairTableSQLProxyModel(QAbstractTableModel):
                     (firstFeatureId, secondFeatureId),
                     (secondFeatureId, firstFeatureId),
                 )
-                missingSpearman = [
-                    key for key in pairKeys if key not in self._cacheSpearmanCorrRole
-                ]
-                if missingSpearman:
-                    # spearmanr is symmetric: one computation fills both
-                    # matrix cells.
-                    statistic, pvalue = self._computeSpearmanPair(
-                        firstValues, secondValues
-                    )
-                    for key in missingSpearman:
-                        self._cacheSpearmanCorrRole[key] = statistic
-                        self._cacheSpearmanPValueRole[key] = pvalue
-                missingPearson = [
-                    key for key in pairKeys if key not in self._cachePearsonCorrRole
-                ]
-                if missingPearson:
-                    correlation, pvalue = self._computePearsonPair(
-                        firstValues, secondValues
-                    )
-                    for key in missingPearson:
-                        self._cachePearsonCorrRole[key] = correlation
-                        self._cachePearsonPValueRole[key] = pvalue
+                if warmSpearman:
+                    missingSpearman = [
+                        key
+                        for key in pairKeys
+                        if key not in self._cacheSpearmanCorrRole
+                    ]
+                    if missingSpearman:
+                        # spearmanr is symmetric: one computation fills
+                        # both matrix cells.
+                        statistic, pvalue = self._computeSpearmanPair(
+                            firstValues, secondValues
+                        )
+                        for key in missingSpearman:
+                            self._cacheSpearmanCorrRole[key] = statistic
+                            self._cacheSpearmanPValueRole[key] = pvalue
+                if warmPearson:
+                    missingPearson = [
+                        key for key in pairKeys if key not in self._cachePearsonCorrRole
+                    ]
+                    if missingPearson:
+                        correlation, pvalue = self._computePearsonPair(
+                            firstValues, secondValues
+                        )
+                        for key in missingPearson:
+                            self._cachePearsonCorrRole[key] = correlation
+                            self._cachePearsonPValueRole[key] = pvalue
 
     @staticmethod
     def _computeSpearmanPair(firstValues, secondValues):
@@ -685,17 +694,27 @@ class CorrelationSQLProxyModel(QIdentityProxyModel):
             model = model.sourceModel()
         return None
 
-    def warmPairCorrelationCaches(self) -> None:
+    def warmPairCorrelationCaches(self, role: int = None) -> None:
         """Precompute per-pair correlation caches for the filtered features.
 
         Consumers that read the whole matrix (e.g. the correlation
         heatmap) otherwise trigger one samples query per pair; this
         resolves every filtered feature id once and lets
         PairTableSQLProxyModel warm the caches with a single samples
-        query.
+        query. Pass *role* to warm only the coefficients the consumer
+        reads; the Partial role keeps no per-pair caches, so nothing is
+        warmed for it.
         """
         pairModel = self._pairTableModel()
         if pairModel is None or self.rowCount() == 0:
+            return
+        warmRoles = {
+            PairTableSQLProxyModel.SpearmanCorrRole,
+            PairTableSQLProxyModel.PearsonCorrRole,
+        }
+        if role is not None:
+            warmRoles &= {role}
+        if not warmRoles:
             return
         featureIds = []
         for r in range(self.rowCount()):
@@ -705,7 +724,7 @@ class CorrelationSQLProxyModel(QIdentityProxyModel):
                 sourceIndex = model.mapToSource(sourceIndex)
                 model = model.sourceModel()
             featureIds.append(pairModel._rowToFeatureId(sourceIndex.row()))
-        pairModel.warmCorrelationCaches(featureIds)
+        pairModel.warmCorrelationCaches(featureIds, warmRoles)
 
     def _partialPartialCorrelationMatrix(self) -> np.ndarray:
         """Returns the cached partial correlation matrix. If it is not cached, it will be evaluated and cached.

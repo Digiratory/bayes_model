@@ -179,8 +179,9 @@ class CorrelationHeatmapView(QWidget):
         role = self.matrixSelectorMapping[selectionIndex]
 
         # One samples query instead of one per pair; the matrix read below
-        # then hits per-pair caches.
-        self.depModel.warmPairCorrelationCaches()
+        # then hits per-pair caches. Only the selected role's coefficients
+        # are warmed, and the Partial role needs no per-pair caches at all.
+        self.depModel.warmPairCorrelationCaches(role)
         matrix_pd = tablemodel_to_dataframe(self.depModel, role=role)
         matrix = np.ma.masked_invalid(matrix_pd.to_numpy(dtype=float))
         labels = [
