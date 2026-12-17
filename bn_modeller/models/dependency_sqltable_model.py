@@ -126,8 +126,8 @@ class PairTableSQLProxyModel(QAbstractTableModel):
         Reads all samples with a single query instead of one query per
         pair; the cached values are identical to the per-pair data() path
         (pairwise-complete observations, ValueError degrades to NaN).
-        Correlation matrices are symmetric, so both cache key orders are
-        filled.
+        Correlation matrices are symmetric: each coefficient is computed
+        once per pair and stored under both cache key orders.
         """
         if not featureIds:
             return
@@ -158,17 +158,36 @@ class PairTableSQLProxyModel(QAbstractTableModel):
             for secondFeatureId in featureIds[i:]:
                 firstValues = columns[firstFeatureId]
                 secondValues = columns[secondFeatureId]
-                for key in (
+                pairKeys = (
                     (firstFeatureId, secondFeatureId),
                     (secondFeatureId, firstFeatureId),
-                ):
-                    if key not in self._cacheSpearmanCorrRole:
-                        self._computeSpearmanCache(key, firstValues, secondValues)
-                    if key not in self._cachePearsonCorrRole:
-                        self._computePearsonCache(key, firstValues, secondValues)
+                )
+                missingSpearman = [
+                    key for key in pairKeys if key not in self._cacheSpearmanCorrRole
+                ]
+                if missingSpearman:
+                    # spearmanr is symmetric: one computation fills both
+                    # matrix cells.
+                    statistic, pvalue = self._computeSpearmanPair(
+                        firstValues, secondValues
+                    )
+                    for key in missingSpearman:
+                        self._cacheSpearmanCorrRole[key] = statistic
+                        self._cacheSpearmanPValueRole[key] = pvalue
+                missingPearson = [
+                    key for key in pairKeys if key not in self._cachePearsonCorrRole
+                ]
+                if missingPearson:
+                    correlation, pvalue = self._computePearsonPair(
+                        firstValues, secondValues
+                    )
+                    for key in missingPearson:
+                        self._cachePearsonCorrRole[key] = correlation
+                        self._cachePearsonPValueRole[key] = pvalue
 
-    def _computeSpearmanCache(self, key, firstValues, secondValues):
-        """Compute and cache the Spearman statistic/pvalue for one pair.
+    @staticmethod
+    def _computeSpearmanPair(firstValues, secondValues):
+        """Compute the Spearman statistic/pvalue for one pair.
 
         Shared by the per-pair data() path and warmCorrelationCaches so
         both fill identical cache entries.
@@ -176,14 +195,13 @@ class PairTableSQLProxyModel(QAbstractTableModel):
         nas = np.logical_or(np.isnan(firstValues), np.isnan(secondValues))
         try:
             spearmanrCorr = stats.spearmanr(firstValues[~nas], secondValues[~nas])
-            self._cacheSpearmanCorrRole[key] = spearmanrCorr.statistic
-            self._cacheSpearmanPValueRole[key] = spearmanrCorr.pvalue
+            return spearmanrCorr.statistic, spearmanrCorr.pvalue
         except ValueError:
-            self._cacheSpearmanCorrRole[key] = np.nan
-            self._cacheSpearmanPValueRole[key] = np.nan
+            return np.nan, np.nan
 
-    def _computePearsonCache(self, key, firstValues, secondValues):
-        """Compute and cache the Pearson correlation/pvalue for one pair.
+    @staticmethod
+    def _computePearsonPair(firstValues, secondValues):
+        """Compute the Pearson correlation/pvalue for one pair.
 
         Shared by the per-pair data() path and warmCorrelationCaches so
         both fill identical cache entries.
@@ -191,11 +209,9 @@ class PairTableSQLProxyModel(QAbstractTableModel):
         nas = np.logical_or(np.isnan(firstValues), np.isnan(secondValues))
         try:
             pearsonCorr = stats.pearsonr(firstValues[~nas], secondValues[~nas])
-            self._cachePearsonCorrRole[key] = pearsonCorr.correlation
-            self._cachePearsonPValueRole[key] = pearsonCorr.pvalue
+            return pearsonCorr.correlation, pearsonCorr.pvalue
         except ValueError:
-            self._cachePearsonCorrRole[key] = np.nan
-            self._cachePearsonPValueRole[key] = np.nan
+            return np.nan, np.nan
 
     def columnCount(self, index: QModelIndex = QModelIndex()) -> int:
         return self._getFeaturesCount()
@@ -221,9 +237,13 @@ class PairTableSQLProxyModel(QAbstractTableModel):
             firstFeatureId, secondFeatureId = self._indexToId(index=item)
             if (firstFeatureId, secondFeatureId) not in self._cachePearsonCorrRole:
                 values_np = self.data(item=item, role=self.ValuePairsRole)
-                self._computePearsonCache(
-                    (firstFeatureId, secondFeatureId), values_np[0], values_np[1]
+                correlation, pvalue = self._computePearsonPair(
+                    values_np[0], values_np[1]
                 )
+                self._cachePearsonCorrRole[(firstFeatureId, secondFeatureId)] = (
+                    correlation
+                )
+                self._cachePearsonPValueRole[(firstFeatureId, secondFeatureId)] = pvalue
             return self._cachePearsonCorrRole[(firstFeatureId, secondFeatureId)]
         elif role == self.PearsonPValueRole:
             firstFeatureId, secondFeatureId = self._indexToId(index=item)
@@ -234,8 +254,14 @@ class PairTableSQLProxyModel(QAbstractTableModel):
             firstFeatureId, secondFeatureId = self._indexToId(index=item)
             if (firstFeatureId, secondFeatureId) not in self._cacheSpearmanCorrRole:
                 values_np = self.data(item=item, role=self.ValuePairsRole)
-                self._computeSpearmanCache(
-                    (firstFeatureId, secondFeatureId), values_np[0], values_np[1]
+                statistic, pvalue = self._computeSpearmanPair(
+                    values_np[0], values_np[1]
+                )
+                self._cacheSpearmanCorrRole[(firstFeatureId, secondFeatureId)] = (
+                    statistic
+                )
+                self._cacheSpearmanPValueRole[(firstFeatureId, secondFeatureId)] = (
+                    pvalue
                 )
             return self._cacheSpearmanCorrRole[(firstFeatureId, secondFeatureId)]
         elif role == self.SpearmanPValueRole:

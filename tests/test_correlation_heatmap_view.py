@@ -519,3 +519,29 @@ def test_warm_skips_refetch_when_all_cached(project_db, monkeypatch):
 
     monkeypatch.setattr(pair_model, "_getAllFeatureSamples", fail)
     correlation_model.warmPairCorrelationCaches()
+
+
+def test_warm_computes_each_coefficient_once_per_pair(project_db, monkeypatch):
+    """One scipy computation per unordered pair fills both matrix cells."""
+    _, _, _, _, correlation_model = _build_correlation_chain(project_db)
+
+    counts = {"spearman": 0, "pearson": 0}
+    realSpearman = stats.spearmanr
+    realPearson = stats.pearsonr
+
+    def countingSpearman(*args, **kwargs):
+        counts["spearman"] += 1
+        return realSpearman(*args, **kwargs)
+
+    def countingPearson(*args, **kwargs):
+        counts["pearson"] += 1
+        return realPearson(*args, **kwargs)
+
+    monkeypatch.setattr(stats, "spearmanr", countingSpearman)
+    monkeypatch.setattr(stats, "pearsonr", countingPearson)
+    correlation_model.warmPairCorrelationCaches()
+
+    featureCount = correlation_model.rowCount()
+    unorderedPairs = featureCount * (featureCount + 1) // 2
+    assert counts["spearman"] == unorderedPairs
+    assert counts["pearson"] == unorderedPairs
