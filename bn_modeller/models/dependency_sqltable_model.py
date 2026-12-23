@@ -120,6 +120,108 @@ class PairTableSQLProxyModel(QAbstractTableModel):
         samples.columns = names
         return samples
 
+    def warmCorrelationCaches(self, featureIds: list[int], roles: set[int]) -> None:
+        """Precompute the requested correlation caches for the feature ids.
+
+        Reads all samples with a single query instead of one query per
+        pair; the cached values are identical to the per-pair data() path
+        (pairwise-complete observations, ValueError degrades to NaN).
+        Correlation matrices are symmetric: each coefficient in *roles*
+        is computed once per pair and stored under both cache key orders.
+        """
+        if not featureIds:
+            return
+        warmSpearman = PairTableSQLProxyModel.SpearmanCorrRole in roles
+        warmPearson = PairTableSQLProxyModel.PearsonCorrRole in roles
+        pairKeys = []
+        for i, firstFeatureId in enumerate(featureIds):
+            for secondFeatureId in featureIds[i:]:
+                pairKeys.extend(
+                    (
+                        (firstFeatureId, secondFeatureId),
+                        (secondFeatureId, firstFeatureId),
+                    )
+                )
+        needsSpearman = warmSpearman and any(
+            key not in self._cacheSpearmanCorrRole for key in pairKeys
+        )
+        needsPearson = warmPearson and any(
+            key not in self._cachePearsonCorrRole for key in pairKeys
+        )
+        if not needsSpearman and not needsPearson:
+            return
+        pivoted = self._getAllFeatureSamples()
+        columns = {}
+        for feature_id in set(featureIds):
+            if pivoted.empty or feature_id not in pivoted.columns:
+                columns[feature_id] = np.full(len(pivoted), np.nan)
+            else:
+                columns[feature_id] = np.asarray(
+                    pivoted[feature_id].to_numpy(), dtype=float
+                )
+        for i, firstFeatureId in enumerate(featureIds):
+            for secondFeatureId in featureIds[i:]:
+                firstValues = columns[firstFeatureId]
+                secondValues = columns[secondFeatureId]
+                pairKeys = (
+                    (firstFeatureId, secondFeatureId),
+                    (secondFeatureId, firstFeatureId),
+                )
+                if warmSpearman:
+                    missingSpearman = [
+                        key
+                        for key in pairKeys
+                        if key not in self._cacheSpearmanCorrRole
+                    ]
+                    if missingSpearman:
+                        # spearmanr is symmetric: one computation fills
+                        # both matrix cells.
+                        statistic, pvalue = self._computeSpearmanPair(
+                            firstValues, secondValues
+                        )
+                        for key in missingSpearman:
+                            self._cacheSpearmanCorrRole[key] = statistic
+                            self._cacheSpearmanPValueRole[key] = pvalue
+                if warmPearson:
+                    missingPearson = [
+                        key for key in pairKeys if key not in self._cachePearsonCorrRole
+                    ]
+                    if missingPearson:
+                        correlation, pvalue = self._computePearsonPair(
+                            firstValues, secondValues
+                        )
+                        for key in missingPearson:
+                            self._cachePearsonCorrRole[key] = correlation
+                            self._cachePearsonPValueRole[key] = pvalue
+
+    @staticmethod
+    def _computeSpearmanPair(firstValues, secondValues):
+        """Compute the Spearman statistic/pvalue for one pair.
+
+        Shared by the per-pair data() path and warmCorrelationCaches so
+        both fill identical cache entries.
+        """
+        nas = np.logical_or(np.isnan(firstValues), np.isnan(secondValues))
+        try:
+            spearmanrCorr = stats.spearmanr(firstValues[~nas], secondValues[~nas])
+            return spearmanrCorr.statistic, spearmanrCorr.pvalue
+        except ValueError:
+            return np.nan, np.nan
+
+    @staticmethod
+    def _computePearsonPair(firstValues, secondValues):
+        """Compute the Pearson correlation/pvalue for one pair.
+
+        Shared by the per-pair data() path and warmCorrelationCaches so
+        both fill identical cache entries.
+        """
+        nas = np.logical_or(np.isnan(firstValues), np.isnan(secondValues))
+        try:
+            pearsonCorr = stats.pearsonr(firstValues[~nas], secondValues[~nas])
+            return pearsonCorr.correlation, pearsonCorr.pvalue
+        except ValueError:
+            return np.nan, np.nan
+
     def columnCount(self, index: QModelIndex = QModelIndex()) -> int:
         return self._getFeaturesCount()
 
@@ -144,19 +246,13 @@ class PairTableSQLProxyModel(QAbstractTableModel):
             firstFeatureId, secondFeatureId = self._indexToId(index=item)
             if (firstFeatureId, secondFeatureId) not in self._cachePearsonCorrRole:
                 values_np = self.data(item=item, role=self.ValuePairsRole)
-                nas = np.logical_or(np.isnan(values_np[0]), np.isnan(values_np[1]))
-                try:
-                    pearsonCorr = stats.pearsonr(values_np[0, ~nas], values_np[1, ~nas])
-                    self._cachePearsonCorrRole[(firstFeatureId, secondFeatureId)] = (
-                        pearsonCorr.correlation
-                    )
-                    self._cachePearsonPValueRole[(firstFeatureId, secondFeatureId)] = (
-                        pearsonCorr.pvalue
-                    )
-                except ValueError:
-                    self._cachePearsonCorrRole[(firstFeatureId, secondFeatureId)] = (
-                        np.nan
-                    )
+                correlation, pvalue = self._computePearsonPair(
+                    values_np[0], values_np[1]
+                )
+                self._cachePearsonCorrRole[(firstFeatureId, secondFeatureId)] = (
+                    correlation
+                )
+                self._cachePearsonPValueRole[(firstFeatureId, secondFeatureId)] = pvalue
             return self._cachePearsonCorrRole[(firstFeatureId, secondFeatureId)]
         elif role == self.PearsonPValueRole:
             firstFeatureId, secondFeatureId = self._indexToId(index=item)
@@ -167,13 +263,14 @@ class PairTableSQLProxyModel(QAbstractTableModel):
             firstFeatureId, secondFeatureId = self._indexToId(index=item)
             if (firstFeatureId, secondFeatureId) not in self._cacheSpearmanCorrRole:
                 values_np = self.data(item=item, role=self.ValuePairsRole)
-                nas = np.logical_or(np.isnan(values_np[0]), np.isnan(values_np[1]))
-                spearmanrCorr = stats.spearmanr(values_np[0, ~nas], values_np[1, ~nas])
+                statistic, pvalue = self._computeSpearmanPair(
+                    values_np[0], values_np[1]
+                )
                 self._cacheSpearmanCorrRole[(firstFeatureId, secondFeatureId)] = (
-                    spearmanrCorr.statistic
+                    statistic
                 )
                 self._cacheSpearmanPValueRole[(firstFeatureId, secondFeatureId)] = (
-                    spearmanrCorr.pvalue
+                    pvalue
                 )
             return self._cacheSpearmanCorrRole[(firstFeatureId, secondFeatureId)]
         elif role == self.SpearmanPValueRole:
@@ -588,6 +685,47 @@ class CorrelationSQLProxyModel(QIdentityProxyModel):
         # re-extract it.
         self.featuresInvalidated.emit()
 
+    def _pairTableModel(self):
+        """Resolve the PairTableSQLProxyModel behind the proxy chain, if any."""
+        model = self.sourceModel()
+        while model is not None:
+            if isinstance(model, PairTableSQLProxyModel):
+                return model
+            model = model.sourceModel()
+        return None
+
+    def warmPairCorrelationCaches(self, role: int = None) -> None:
+        """Precompute per-pair correlation caches for the filtered features.
+
+        Consumers that read the whole matrix (e.g. the correlation
+        heatmap) otherwise trigger one samples query per pair; this
+        resolves every filtered feature id once and lets
+        PairTableSQLProxyModel warm the caches with a single samples
+        query. Pass *role* to warm only the coefficients the consumer
+        reads; the Partial role keeps no per-pair caches, so nothing is
+        warmed for it.
+        """
+        pairModel = self._pairTableModel()
+        if pairModel is None or self.rowCount() == 0:
+            return
+        warmRoles = {
+            PairTableSQLProxyModel.SpearmanCorrRole,
+            PairTableSQLProxyModel.PearsonCorrRole,
+        }
+        if role is not None:
+            warmRoles &= {role}
+        if not warmRoles:
+            return
+        featureIds = []
+        for r in range(self.rowCount()):
+            sourceIndex = self.mapToSource(self.index(r, 0))
+            model = self.sourceModel()
+            while model is not None and model is not pairModel:
+                sourceIndex = model.mapToSource(sourceIndex)
+                model = model.sourceModel()
+            featureIds.append(pairModel._rowToFeatureId(sourceIndex.row()))
+        pairModel.warmCorrelationCaches(featureIds, warmRoles)
+
     def _partialPartialCorrelationMatrix(self) -> np.ndarray:
         """Returns the cached partial correlation matrix. If it is not cached, it will be evaluated and cached.
 
@@ -618,7 +756,11 @@ class CorrelationSQLProxyModel(QIdentityProxyModel):
 
         featuresCount = self.columnCount()
         if featuresCount <= 1:
-            return np.array([[]])
+            # With zero or one feature there is nothing to correlate;
+            # return NaN matrices of the matching shape so role reads
+            # degrade to NaN instead of raising.
+            nanMatrix = np.full((featuresCount, featuresCount), np.nan)
+            return nanMatrix, nanMatrix.copy()
 
         data_pd = pd.DataFrame(
             columns=[
