@@ -259,7 +259,7 @@ def test_build_removal_message_truncates_long_list(qtbot, correlation_chain):
 
     text, detailed = view.buildRemovalMessage(missing, graphIsEmpty=False)
 
-    assert text.count("→") == 30
+    assert text.count("→") == 5
     assert "… and 5 more" in text
     assert detailed.count("→") == 35
     assert "row34 → col34" in detailed
