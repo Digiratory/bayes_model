@@ -1,6 +1,15 @@
+from typing import NamedTuple
+
 import networkx as nx
 
 DEFAULT_PVALUE_THRESHOLD = 0.05
+
+
+class MissingEdge(NamedTuple):
+    row: int  # position in the filtered table == node id in GraphPreparation.G
+    column: int
+    source: str  # row feature name  (independent)
+    target: str  # column feature name (dependent)
 
 
 def melt_matrix(matrix):
@@ -87,3 +96,29 @@ class GraphPreparation:
     def getGraph(self) -> nx.Graph:
         k = {val: key for key, val in self.code_columns.items()}
         return nx.relabel_nodes(self.G, k)
+
+
+def find_missing_edges(graph: GraphPreparation) -> list[MissingEdge]:
+    """Checked link-table cells whose directed edge is absent from the prepared graph.
+
+    Scans ``graph.table_connection`` (the filtered link table the graph was
+    built from) in table order; the result is limited to the features visible
+    in the dependency table, so cells of deselected features are never
+    reported.
+
+    Returns:
+        list[MissingEdge]: Positions in the link table plus the feature names,
+        in table order. Node ids in ``graph.G`` are matrix positions and
+        ``(row, column)`` maps 1:1 to an edge of ``G``.
+    """
+    present = set(graph.G.edges)
+    link = graph.table_connection
+    missing = []
+    cells = link.to_numpy()
+    for r, (source, row) in enumerate(zip(link.index, cells)):
+        for c, target in enumerate(link.columns):
+            cell = row[c]
+            checked = bool(getattr(cell, "value", cell))
+            if checked and (r, c) not in present:
+                missing.append(MissingEdge(r, c, source, target))
+    return missing

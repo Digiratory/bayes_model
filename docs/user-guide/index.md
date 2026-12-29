@@ -134,6 +134,8 @@ The Bayesian Network Visualization page provides a graphical representation of y
 
 **Threshold Adjustment:** A slider or input field allows you to adjust the threshold for edge visualization. This controls which dependencies are displayed as edges in the network graph. Lower thresholds show more edges, while higher thresholds show fewer edges.
 
+**Sync Dependency Table with Graph:** A button that unchecks every dependency-table cell whose directed edge is not presented in the currently displayed graph — for example, edges dropped by raising the threshold or removed to break cycles. Before anything is removed, a confirmation dialog lists the affected interconnections and warns that the operation is unrevertable. Only features currently selected are affected; cells of deselected features are never touched.
+
 ## Guides
 
 * [Data Analysis Workflow](data-analysis-workflow.html) — from imported data to a constructed network.
