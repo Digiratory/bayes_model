@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
+    QPushButton,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -17,10 +19,14 @@ from PySide6.QtWidgets import (
 from bn_modeller.bayesian_nets.graph_preparation import (
     DEFAULT_PVALUE_THRESHOLD,
     GraphPreparation,
+    MissingEdge,
+    find_missing_edges,
 )
 from bn_modeller.models import CorrelationSQLProxyModel, PairTableSQLProxyModel
 from bn_modeller.utils.model_adapters import tablemodel_to_dataframe
 from bn_modeller.widgets.extended_slider_widget import ExtendedSliderWidget
+
+MAX_LISTED_PAIRS = 5
 
 
 class BayesianNetCanvas(FigureCanvasQTAgg):
@@ -152,6 +158,21 @@ class BayesianNetView(QSplitter):
         self.threadSliderWidget.valueChanged.connect(self.drawBN)
         settingsLayout.addWidget(self.threadSliderWidget)
 
+        # Button for synchronizing the dependency table with the graph
+        self.updateDepTableButton = QPushButton(
+            self.tr("Sync dependency table with graph")
+        )
+        self.updateDepTableButton.setToolTip(
+            self.tr(
+                "Uncheck the dependency-table cells whose edges are not presented in the "
+                "current graph. Asks for confirmation; cannot be reverted."
+            )
+        )
+        self.updateDepTableButton.clicked.connect(self.updateDepTable)
+        self.updateDepTableButton.setEnabled(False)
+        settingsLayout.addWidget(self.updateDepTableButton)
+        settingsLayout.addStretch()
+
         settingsWidget.setLayout(settingsLayout)
         self.addWidget(settingsWidget)
 
@@ -161,7 +182,9 @@ class BayesianNetView(QSplitter):
                 "Here you can work with a visualization of the Bayesian Network.\n"
                 "Using the dropdown above you can select the type of correlation to be used for drawing the Bayesian Network. "
                 "Also you can adjust the threshold for edge visibility using the slider above and see how it affects the network.\n"
-                "The buttons in the toolbar allow you to interact with the plot, including zooming and saving the plot in numerous formats."
+                "The buttons in the toolbar allow you to interact with the plot, including zooming and saving the plot in numerous formats.\n"
+                "The 'Sync dependency table with graph' button removes from the Dependency table the dependencies that are not shown in the current graph; "
+                "it asks for confirmation and cannot be undone."
             )
         )
         self.addWidget(self.explanationWidget)
@@ -171,6 +194,7 @@ class BayesianNetView(QSplitter):
         # self.depModel.filterInvalidated.connect(self.drawBN)
         self.depModel.dataChanged.connect(self.drawBN)
 
+        self.updateDepTableButton.setEnabled(True)
         self.drawBN()
 
     def buildGraph(self):
@@ -212,6 +236,111 @@ class BayesianNetView(QSplitter):
 
         graph.drop_cycle()
         return graph, corr_matrix
+
+    @Slot()
+    def updateDepTable(self):
+        """Uncheck the dependency-table cells whose edges are not in the graph.
+
+        Rebuilds the graph exactly as displayed, asks for confirmation with
+        the full removal list, then removes every reported cell through the
+        same setData path the dependency table's context menu uses.
+        """
+        if self.depModel is None:
+            return
+        self.drawBN()
+        graph, _corr_matrix = self.buildGraph()
+        missing = find_missing_edges(graph)
+
+        if not missing:
+            QMessageBox.information(
+                self,
+                self.tr("Sync dependency table with graph"),
+                self.tr(
+                    "The dependency table already matches the displayed graph.\n\n"
+                    "No interconnection needs to be removed."
+                ),
+            )
+            return
+
+        text, detailedText = self.buildRemovalMessage(
+            missing, graphIsEmpty=len(graph.getEdgeList()) == 0
+        )
+        confirmation = QMessageBox(
+            QMessageBox.Icon.Warning,
+            self.tr("Sync dependency table with graph"),
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            self,
+        )
+        confirmation.setDefaultButton(QMessageBox.StandardButton.No)
+        confirmation.setDetailedText(detailedText)
+        if confirmation.exec() != QMessageBox.StandardButton.Yes:
+            return
+
+        for edge in missing:
+            self.depModel.setData(
+                self.depModel.index(edge.row, edge.column),
+                False,
+                Qt.ItemDataRole.CheckStateRole,
+            )
+
+    def buildRemovalMessage(
+        self, missing: list[MissingEdge], graphIsEmpty: bool
+    ) -> tuple[str, str]:
+        """Build the confirmation dialog texts for the planned removals.
+
+        Args:
+            missing (list[MissingEdge]): Cells planned for removal, in table order.
+            graphIsEmpty (bool): True when the displayed graph has no edges.
+        Returns:
+            tuple: (text, detailedText) - the main dialog text, listing at most
+            MAX_LISTED_PAIRS pairs, and the full pair list for the details.
+        """
+        pairs = [f"{edge.source} → {edge.target}" for edge in missing]
+        lines = []
+        if graphIsEmpty:
+            lines.append(
+                self.tr(
+                    "The displayed graph has no edges, so ALL interconnections "
+                    "between the selected features will be removed."
+                )
+            )
+        lines.append(
+            self.tr(
+                "The following {count} interconnections between the selected "
+                "features are not presented in the displayed graph and will be "
+                "removed from the dependency table:"
+            ).format(count=len(missing))
+        )
+        listedPairs = pairs[:MAX_LISTED_PAIRS]
+        lines.extend(listedPairs)
+        hiddenCount = len(pairs) - len(listedPairs)
+        if hiddenCount > 0:
+            lines.append(self.tr("… and {count} more").format(count=hiddenCount))
+        lines.append("")
+        lines.append(
+            self.tr(
+                "Edges are considered presented when their {correlationType} "
+                "correlation passes the threshold {threshold:.2f}, the "
+                "p-value filter is {pvalueFilter}, and the edge is not "
+                "dropped to break a cycle in the displayed network."
+            ).format(
+                correlationType=self.correlationTypeComboBox.currentText(),
+                threshold=self.threadSliderWidget.value(),
+                pvalueFilter=(
+                    self.tr("enabled")
+                    if self.filterByPValueCheckBox.isChecked()
+                    else self.tr("off")
+                ),
+            )
+        )
+        lines.append(
+            self.tr(
+                "This operation cannot be reverted: removed interconnections "
+                "cannot be restored from within the application."
+            )
+        )
+        return "\n".join(lines), "\n".join(pairs)
 
     @Slot()
     def drawBN(self):

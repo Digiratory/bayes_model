@@ -51,4 +51,6 @@ To construct the Bayesian Network structure, open the **Bayesian Network -> Visu
 
 Using the tools in **Area #6**, you can select the type of correlation matrix used to evaluate the variables' correlation. You can also adjust the threshold for the correlation matrix to filter out weak correlations. The visualization will update automatically based on your selection.
 
+After adjusting the visualization settings, you can prune the dependency table back in line with the displayed graph using the **Sync dependency table with graph** button in **Area #6**. It unchecks every cell of the currently selected features whose directed edge is not shown in the graph. A confirmation dialog lists the affected interconnections (the complete list is shown under 'Show Details') and warns that the operation is unrevertable — removed dependencies cannot be restored from within the application. If the graph has no edges at all, the dialog explicitly warns that all interconnections between the selected features will be removed. When the dependency table already matches the displayed graph, the button only informs you that there is nothing to remove.
+
 Once you have constructed the Bayesian Network structure, you can save it as a file or export it for further analysis.
