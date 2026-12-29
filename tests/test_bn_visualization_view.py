@@ -240,6 +240,7 @@ def test_build_removal_message_lists_pairs_settings_and_warning(
     assert "Spearman" in text
     assert "0.30" in text
     assert "off" in text
+    assert "break a cycle" in text
     assert "cannot be reverted" in text
     assert "ALL interconnections" not in text
     assert detailed == "A → C\nB → C"
@@ -255,14 +256,15 @@ def test_build_removal_message_lists_pairs_settings_and_warning(
 def test_build_removal_message_truncates_long_list(qtbot, correlation_chain):
     _, _, _, _, correlation_model = correlation_chain
     view = _make_visible_view(qtbot, correlation_model)
-    missing = [MissingEdge(i, i + 1, f"row{i}", f"col{i}") for i in range(35)]
+    cap = bn_visualization_view.MAX_LISTED_PAIRS
+    missing = [MissingEdge(i, i + 1, f"row{i}", f"col{i}") for i in range(cap + 5)]
 
     text, detailed = view.buildRemovalMessage(missing, graphIsEmpty=False)
 
-    assert text.count("→") == 5
+    assert text.count("→") == cap
     assert "… and 5 more" in text
-    assert detailed.count("→") == 35
-    assert "row34 → col34" in detailed
+    assert detailed.count("→") == cap + 5
+    assert f"row{cap + 4} → col{cap + 4}" in detailed
     assert "… and 5 more" not in detailed
 
 

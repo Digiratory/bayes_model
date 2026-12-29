@@ -321,8 +321,9 @@ class BayesianNetView(QSplitter):
         lines.append(
             self.tr(
                 "Edges are considered presented when their {correlationType} "
-                "correlation passes the threshold {threshold:.2f} and the "
-                "p-value filter is {pvalueFilter}."
+                "correlation passes the threshold {threshold:.2f}, the "
+                "p-value filter is {pvalueFilter}, and the edge is not "
+                "dropped to break a cycle in the displayed network."
             ).format(
                 correlationType=self.correlationTypeComboBox.currentText(),
                 threshold=self.threadSliderWidget.value(),
